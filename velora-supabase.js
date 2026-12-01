@@ -17,7 +17,7 @@ const VEL_SUPABASE_KEY = 'sb_publishable_v5QQqyTXbXzSG88CpB5s-g_wBPK0Yc3';      
 const velClient = window.supabase.createClient(VEL_SUPABASE_URL, VEL_SUPABASE_KEY);
 
 // Số phiên bản: mở web, bấm F12, gõ VEL_VERSION để biết web đang chạy bản nào
-const VEL_VERSION = '2026-11-23-api-tao-don-1-don';
+const VEL_VERSION = '2026-12-02-fix-children-source';
 console.info('Velora Supabase', VEL_VERSION);
 
 // ---------- Tiện ích ----------
@@ -65,6 +65,7 @@ async function velFetchState(base) {
 
   const today = new Date().toISOString().slice(0, 10);
   const custById = new Map(kh.map((c) => [c.ma_khach_hang, c]));
+  const lpById = new Map(lp.map((x) => [x.ma_loai_phong, x]));
   const tiName = new Map(ti.map((t) => [t.ma_tien_ich, t.ten_tien_ich]));
   const ntiName = new Map(ntiR.map((g) => [g.ma_nhom, g.ten_nhom]));
   const ndvName = new Map(ndv.map((g) => [g.ma_nhom_dv, g.ten_nhom]));
@@ -156,14 +157,34 @@ async function velFetchState(base) {
       const it = items.find((i) => i.categoryId === cid && i.unitPrice === Number(l.gia_moi_dem));
       if (it) it.qty++; else items.push({ categoryId: cid, qty: 1, unitPrice: Number(l.gia_moi_dem) });
     });
+
+    let totalStdTre = 0;
+    let chargedChildQty = 0;
+    lines.forEach((l) => {
+      const lpRow = lpById.get(l.ma_loai_phong);
+      const stdTre = lpRow ? Number(lpRow.so_luong_tre_em || 0) : 1;
+      const doTuoi = lpRow ? Number(lpRow.do_tuoi_tre_em || 6) : 6;
+      const t6 = Number(l.so_tre_em_duoi_6 || 0);
+      const t611 = Number(l.so_tre_em_6_11 || 0);
+      totalStdTre += stdTre;
+      chargedChildQty += doTuoi <= 6 ? t611 : Math.min(t611, Math.max(0, t6 + t611 - stdTre));
+    });
+    const totalT6 = lines.reduce((sum, l) => sum + (l.so_tre_em_duoi_6 || 0), 0);
+    const totalT611 = lines.reduce((sum, l) => sum + (l.so_tre_em_6_11 || 0), 0);
+    const totalChildren = totalT6 + totalT611;
+    const extraUnder6Qty = Math.max(0, totalChildren - totalStdTre - chargedChildQty);
+
     const stays = checkins.filter((s) => s.bookingId === d.ma_don_hien_thi && s.status === 'Đang lưu trú');
     return {
       id: d.ma_don_hien_thi, dbId: d.ma_don, bookingTime: localDT(d.ngay_tao),
       customerId: idOf('KH', d.ma_khach_hang), source: SOURCE[d.nguon_tao] || d.nguon_tao,
       guestName: c.ten_khach_hang || '', phone: c.so_dien_thoai || '', email: c.email || '', idCard: c.so_giay_to || '',
       adults: lines.reduce((sum, l) => sum + (l.so_nguoi_lon || 0), 0) || 1,
-      children6to11: lines.reduce((sum, l) => sum + (l.so_tre_em_6_11 || 0), 0),
-      childrenUnder6: lines.reduce((sum, l) => sum + (l.so_tre_em_duoi_6 || 0), 0),
+      children: Math.min(totalStdTre, totalChildren),
+      children6to11: totalT611,
+      childrenUnder6: totalT6,
+      extraChildrenQty: chargedChildQty,
+      extraUnder6Qty,
       extraBed: lines.reduce((sum, l) => sum + (l.so_giuong_phu || 0), 0),
       categoryId: first.ma_loai_phong ? idOf('HP', first.ma_loai_phong) : '',
       roomIds: stays.map((s) => s.roomId), roomId: (stays[0] || {}).roomId || '',
@@ -449,8 +470,13 @@ async function velPushCatalog() {
 // PHẦN 2B. GHI GIAO DỊCH: nhận biết thao tác trên web rồi gọi hàm tương ứng trong DB
 // ============================================================================
 const isDbBooking = (id) => /^DD\d+$/i.test(String(id));
-const VEL_SOURCE_RULES = [[/booking|ota|agoda|traveloka|expedia/i, 'OTA'], [/zalo/i, 'ZALO'], [/web/i, 'WEBSITE'],
-  [/điện thoại|dien thoai|hotline|phone/i, 'DIEN_THOAI']];
+const VEL_SOURCE_RULES = [
+  [/ai[\s_]*agent/i, 'AI_AGENT'],
+  [/booking|ota|agoda|traveloka|expedia/i, 'OTA'],
+  [/zalo/i, 'ZALO'],
+  [/web/i, 'WEBSITE'],
+  [/điện thoại|dien thoai|hotline|phone/i, 'DIEN_THOAI']
+];
 const velSource = (s) => { const h = VEL_SOURCE_RULES.find(([re]) => re.test(String(s || ''))); return h ? h[1] : 'TRUC_TIEP'; };
 const velPay = (m) => (/tiền mặt/i.test(m || '') ? 'TIEN_MAT' : /thẻ|pos/i.test(m || '') ? 'THE' : /ví/i.test(m || '') ? 'VI_DIEN_TU' : 'CHUYEN_KHOAN');
 const velDocType = (d) => (/^\d{12}$/.test(d) ? 'CCCD' : /^\d{9}$/.test(d) ? 'CMND' : 'HO_CHIEU');
