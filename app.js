@@ -2338,71 +2338,27 @@ function getOpenStayForRoom(roomId) {
 }
 
 function getRoomOperationalMeta(r) {
-  const rawFrom = String(roomFilters.dateFrom || '').trim();
-  const rawTo = String(roomFilters.dateTo || '').trim();
+  const hasOpenStay = typeof getOpenStayForRoom === 'function' ? !!getOpenStayForRoom(r.id) : false;
+  const reservedBk = Array.isArray(state.bookings) && typeof getBookingComputedStatus === 'function'
+    ? state.bookings.find(bk => getBookingComputedStatus(bk) === 'Đã xác nhận' && ((Array.isArray(bk.roomIds) && bk.roomIds.includes(r.id)) || bk.roomId === r.id))
+    : null;
 
-  if (rawFrom || rawTo) {
-    let rangeStart = rawFrom || rawTo;
-    let rangeEnd = rawTo || rawFrom;
-    if (rangeEnd < rangeStart) {
-      const tmp = rangeStart;
-      rangeStart = rangeEnd;
-      rangeEnd = tmp;
-    }
-
-    const extractIsoDate = v => {
-      const m = String(v || '').match(/^(\d{4}-\d{2}-\d{2})/);
-      return m ? m[1] : '';
-    };
-    const nextIsoDay = iso => {
-      if (!iso) return '';
-      const d = new Date(iso + 'T00:00:00');
-      d.setDate(d.getDate() + 1);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    };
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const overlapsWindow = (stayStart, stayEnd) => {
-      if (!stayStart) return false;
-      const effEnd = (stayEnd && stayEnd >= stayStart) ? stayEnd : nextIsoDay(stayStart);
-      if (rangeStart === rangeEnd) {
-        return stayStart <= rangeStart && (effEnd > rangeStart || (stayStart === effEnd && stayStart === rangeStart));
-      }
-      return stayStart < rangeEnd && effEnd > rangeStart;
-    };
-
-    const matchedStay = (state.checkins || []).find(ci => {
-      if (ci.roomId !== r.id) return false;
-      const stStart = extractIsoDate(ci.actualCheckIn || ci.expectedCheckIn);
-      const parentBk = Array.isArray(state.bookings) ? state.bookings.find(b => b.id === ci.bookingId) : null;
-      let stEnd = extractIsoDate(ci.actualCheckOut || ci.expectedCheckOut || parentBk?.checkOut);
-      if (!ci.actualCheckOut && ci.status !== 'Đã trả phòng' && (!stEnd || stEnd <= todayStr)) {
-        stEnd = nextIsoDay(todayStr);
-      }
-      return overlapsWindow(stStart, stEnd);
-    }) || null;
-
-    const matchedBk = (!matchedStay && Array.isArray(state.bookings) && typeof getBookingComputedStatus === 'function')
-      ? state.bookings.find(bk => {
-          const bSt = getBookingComputedStatus(bk);
-          if (bSt !== 'Đã xác nhận' && bSt !== 'Đang lưu trú') return false;
-          const hasRoom = (Array.isArray(bk.roomIds) && bk.roomIds.includes(r.id)) || bk.roomId === r.id;
-          if (!hasRoom) return false;
-          return overlapsWindow(extractIsoDate(bk.checkIn), extractIsoDate(bk.checkOut));
-        }) || null
-      : null;
-
-    const isInUse = !!(matchedStay || matchedBk);
-    const parentMatchedBk = matchedStay && Array.isArray(state.bookings)
-      ? state.bookings.find(b => b.id === matchedStay.bookingId)
-      : matchedBk;
-    return {
-      isInUse,
-      label: isInUse ? 'Đang sử dụng' : 'Trống',
-      reservedBk: parentMatchedBk,
-      matchedStay
-    };
+  if (r.status === 'Bảo trì') {
+    return { isInUse: true, label: 'Bảo trì', badgeClass: 'badge-maintenance', reservedBk };
   }
+  if (hasOpenStay || r.status === 'Đang ở' || r.status === 'Đang sử dụng') {
+    return { isInUse: true, label: 'Đang sử dụng', badgeClass: 'badge-occupied', reservedBk };
+  }
+  if (r.status === 'Đã có khách đặt' || r.status === 'Đã đặt' || !!reservedBk) {
+    return { isInUse: true, label: 'Đã có khách đặt', badgeClass: 'badge-reserved', reservedBk };
+  }
+  return {
+    isInUse: false,
+    label: 'Trống',
+    badgeClass: 'badge-available',
+    reservedBk: null
+  };
+}
 
   const hasOpenStay = typeof getOpenStayForRoom === 'function' ? !!getOpenStayForRoom(r.id) : false;
   const reservedBk = Array.isArray(state.bookings) && typeof getBookingComputedStatus === 'function'
@@ -2473,7 +2429,9 @@ function renderRooms() {
         <select id="roomStatusFilter" class="form-control">
           <option value="ALL">Tất cả trạng thái</option>
           <option value="Trống" ${roomFilters.status === 'Trống' ? 'selected' : ''}>Trống</option>
+          <option value="Đã có khách đặt" ${roomFilters.status === 'Đã có khách đặt' ? 'selected' : ''}>Đã có khách đặt</option>
           <option value="Đang sử dụng" ${roomFilters.status === 'Đang sử dụng' ? 'selected' : ''}>Đang sử dụng</option>
+          <option value="Bảo trì" ${roomFilters.status === 'Bảo trì' ? 'selected' : ''}>Bảo trì</option>
         </select>
         <input type="date" id="roomFromDateFilter" class="form-control" style="min-width:145px; width:auto;" value="${roomFilters.dateFrom}" title="Từ ngày" />
         <span style="color:var(--text-muted); font-size:12.5px;">→</span>
@@ -2523,8 +2481,7 @@ function renderRooms() {
                     <td>Tầng ${r.floor}</td>
                     <td><strong>${cat ? formatVND(cat.price) : '-'}</strong> / đêm</td>
                     <td>
-                      <span class="badge ${isInUse ? 'badge-occupied' : 'badge-available'}"${roomStatusTitle ? ` title="${roomStatusTitle.replace(/"/g, '&quot;')}"` : ''}>${roomStatusLabel}</span>
-                    </td>
+<span class="badge ${statusMeta.badgeClass || (isInUse ? 'badge-occupied' : 'badge-available')}"${roomStatusTitle ? ` title="${roomStatusTitle.replace(/"/g, '&quot;')}"` : ''}>${roomStatusLabel}</span>                    </td>
                     <td style="text-align: center;">
                       <div style="display: inline-flex; gap: 6px; align-items: center;">
                         <button class="btn btn-outline btn-icon" title="Chỉnh sửa" onclick="openRoomModal('${r.id}')">${ICON_EDIT}</button>
