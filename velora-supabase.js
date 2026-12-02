@@ -61,12 +61,11 @@ const ADMIN_ROOM_STATUS = {
 };
 
 function velGetAdminDateRange() {
-  const dateInputs = Array.from(document.querySelectorAll('input[type="date"]')).filter(
-    (el) => el.offsetParent !== null
-  );
+  const fromEl = document.getElementById('roomFromDateFilter');
+  const toEl = document.getElementById('roomToDateFilter');
   const today = new Date().toISOString().slice(0, 10);
-  const start = dateInputs[0] && dateInputs[0].value ? dateInputs[0].value.slice(0, 10) : today;
-  let end = dateInputs[1] && dateInputs[1].value ? dateInputs[1].value.slice(0, 10) : '';
+  const start = fromEl && fromEl.value ? fromEl.value.slice(0, 10) : today;
+  let end = toEl && toEl.value ? toEl.value.slice(0, 10) : '';
   if (!end || end <= start) {
     const d = new Date(`${start}T00:00:00`);
     d.setDate(d.getDate() + 1);
