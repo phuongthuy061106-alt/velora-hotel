@@ -53,6 +53,45 @@ const USE_REV = { 'Đang kinh doanh': 'DANG_DUNG', 'Ngừng kinh doanh': 'NGUNG'
 // ============================================================================
 // PHẦN 1. ĐỌC: dựng state từ DB
 // ============================================================================
+const ADMIN_ROOM_STATUS = {
+  TRONG: 'Trống',
+  DANG_SU_DUNG: 'Đang ở',
+  DA_DAT_TRUOC: 'Đã có khách đặt',
+  BAO_TRI: 'Bảo trì'
+};
+
+function velGetAdminDateRange() {
+  const dateInputs = Array.from(document.querySelectorAll('input[type="date"]')).filter(
+    (el) => el.offsetParent !== null
+  );
+  const today = new Date().toISOString().slice(0, 10);
+  const start = dateInputs[0] && dateInputs[0].value ? dateInputs[0].value.slice(0, 10) : today;
+  let end = dateInputs[1] && dateInputs[1].value ? dateInputs[1].value.slice(0, 10) : '';
+  if (!end || end <= start) {
+    const d = new Date(`${start}T00:00:00`);
+    d.setDate(d.getDate() + 1);
+    end = d.toISOString().slice(0, 10);
+  }
+  return { p_ngay_den: start, p_ngay_di: end };
+}
+
+async function velFetchRoomsFromDb() {
+  const range = velGetAdminDateRange();
+  const { data, error } = await velClient.rpc('api_danh_sach_phong_theo_ngay', range);
+  if (error || !Array.isArray(data)) return null;
+  return data.sort(byNum('ma_phong')).map((r) => ({
+    id: idOf('P', r.ma_phong),
+    name: 'Phòng ' + r.so_phong,
+    floor: r.so_tang,
+    categoryId: idOf('HP', r.ma_loai_phong),
+    bedConfig: r.cau_hinh_giuong || '',
+    status: ADMIN_ROOM_STATUS[r.trang_thai_hien_thi] || 'Trống',
+    currentGuest: '',
+    note: r.ghi_chu || '',
+    businessStatus: BIZ[r.trang_thai_kd] || 'Đang kinh doanh',
+    images: []
+  }));
+}
 async function velFetchState(base) {
   const q = (t, sel = '*') => velClient.from(t).select(sel);
   const res = await Promise.all([
@@ -104,7 +143,8 @@ async function velFetchState(base) {
     status: ROOM_STATUS[r.trang_thai] || 'Trống', currentGuest: '', note: r.ghi_chu || '',
     businessStatus: BIZ[r.trang_thai_kinh_doanh] || 'Đang kinh doanh', images: r.hinh_anh || []
   }));
-
+  const dbRooms = await velFetchRoomsFromDb();
+  const finalRooms = dbRooms || rooms;
   const amenityGroups = ntiR.sort(byNum('ma_nhom')).map((g) => ({ id: idOf('NTI', g.ma_nhom), name: g.ten_nhom }));
   const amenities = ti.sort(byNum('ma_tien_ich')).map((a) => ({
     id: idOf('TI', a.ma_tien_ich), groupId: idOf('NTI', a.ma_nhom), groupName: ntiName.get(a.ma_nhom) || '',
@@ -146,7 +186,15 @@ async function velFetchState(base) {
     };
   });
 
-  const bookings = ddp.map((d) => {
+    const bookings = ddp
+  .slice()
+  .sort((a, b) => {
+    const ta = a.ngay_tao ? new Date(a.ngay_tao).getTime() : 0;
+    const tb = b.ngay_tao ? new Date(b.ngay_tao).getTime() : 0;
+    if (tb !== ta) return tb - ta;
+    return Number(b.ma_don || 0) - Number(a.ma_don || 0);
+  })
+  .map((d) => {
     const c = custById.get(d.ma_khach_hang) || {};
     const lines = d.chi_tiet_don || [];
     const first = lines[0] || {};
@@ -225,7 +273,7 @@ async function velFetchState(base) {
   });
 
   const next = Object.assign({}, base, {
-    roomCategories, rooms, pricePlans, amenityGroups, amenities, serviceGroups, services,
+    roomCategories, rooms: finalRooms, pricePlans, amenityGroups, amenities, serviceGroups, services,
     customers, staff, bookings, checkins, invoices
   });
   const cf = Object.fromEntries(cfg.map((c) => [c.khoa, c.gia_tri]));
@@ -844,7 +892,11 @@ function velInitAuth() {
 (function velAttach() {
   const origSave = saveState;
   saveState = function (newState) { origSave(newState); velOnSave(); };
-
+document.addEventListener('change', (e) => {
+  if (e.target && e.target.matches('input[type="date"]') && velReady && !velBusy) {
+    velRefresh().catch(console.warn);
+  }
+});
   // Tự hủy đơn "không đến" chạy trên máy người dùng sẽ bị Supabase ghi đè nên tắt khi đã kết nối
   const origAutoCancel = autoCancelNoShowBookings;
   autoCancelNoShowBookings = function () { return velReady ? false : origAutoCancel.apply(this, arguments); };
