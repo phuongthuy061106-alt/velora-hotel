@@ -2360,17 +2360,6 @@ function getRoomOperationalMeta(r) {
   };
 }
 
-  const hasOpenStay = typeof getOpenStayForRoom === 'function' ? !!getOpenStayForRoom(r.id) : false;
-  const reservedBk = Array.isArray(state.bookings) && typeof getBookingComputedStatus === 'function'
-    ? state.bookings.find(bk => getBookingComputedStatus(bk) === 'Đã xác nhận' && ((Array.isArray(bk.roomIds) && bk.roomIds.includes(r.id)) || bk.roomId === r.id))
-    : null;
-  const isInUse = hasOpenStay || r.status === 'Đang ở' || r.status === 'Đang sử dụng' || r.status === 'Đã đặt' || !!reservedBk;
-  return {
-    isInUse,
-    label: isInUse ? 'Đang sử dụng' : 'Trống',
-    reservedBk
-  };
-}
 
 function renderRooms() {
   const container = document.getElementById('view-rooms');
